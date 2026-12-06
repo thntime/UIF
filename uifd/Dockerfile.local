@@ -1,0 +1,17 @@
+# 本地构建用的镜像定义：在官方镜像基础上换掉后端二进制与前端资源
+# 构建上下文由 scripts/per_inbound_e2e/build_image.ps1 组装，里面必须有：
+#   uif        官方 26.03.11 的 linux 后端二进制
+#   uif.txt    版本号文件（要和下面 webs 目录的版本一致）
+#   uifd/      与二进制同版本的 uif_service
+#   dist/      本仓库 npm run build:stage 产出的前端
+FROM ui4freedom/uif:latest
+
+COPY uif /usr/bin/uif/uif
+COPY uif.txt /usr/bin/uif/version/uif.txt
+COPY uifd/ /usr/bin/uif/uifd/
+COPY dist/ /usr/bin/uif/webs/26.03.11/
+
+# Windows 上组装出来的上下文没有可执行位，必须显式补上
+RUN chmod -R 755 /usr/bin/uif/uif /usr/bin/uif/uifd
+
+EXPOSE 9527 9413

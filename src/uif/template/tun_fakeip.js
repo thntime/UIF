@@ -714,6 +714,95 @@ export function AddRouteList(res, uifConfig, routeList, isShare) {
   InsertArray(res['route']['rules'], 7, route)
 }
 
+// 每个入站可以绑定自己的出口（inbound.outbound_id）：
+// 生成一条「以该入站为条件」的路由规则，并同步一条同 inbound 的 DNS 规则，
+// 都插在自定义分流规则之前，保证入口绑定优先于域名分流。
+export function AddInboundOutboundRules(res, inboundList, uifConfig, isShare) {
+  var enabledOutTagList = res['outbounds'][0]['outbounds']
+  var inboundRules = []
+  var dnsRules = []
+  var dnsServers = []
+
+  var remote = uifConfig.remoteDNSAddress
+  var local = uifConfig.dnsAddress
+  if (isShare) {
+    remote = uifConfig.share.remoteDNSAddress
+    local = uifConfig.share.localDNSAddress
+  }
+
+  for (var i in inboundList) {
+    var inb = inboundList[i]
+    if (!inb || !inb['enabled']) {
+      continue
+    }
+    // TUN 入口已有专用的路由规则，不参与绑定
+    if (inb['protocol'] == 'tun') {
+      continue
+    }
+    if (inb['core_tag'] == undefined || inb['core_tag'] == '') {
+      continue
+    }
+    var bindID = inb['outbound_id']
+    if (bindID == undefined || bindID == '') {
+      continue
+    }
+
+    var out = bindID
+    if (!['freedom', 'proxy', 'block'].includes(bindID)) {
+      var found = FindOutByID(bindID)
+      out = (found != null && found['enabled']) ? found['core_tag'] : 'proxy'
+    }
+
+    if (out == 'block') {
+      inboundRules.push({
+        'inbound': [inb['core_tag']],
+        'action': 'reject'
+      })
+      continue
+    }
+
+    var selectorTag = 'Inbounds::' + inb['core_tag']
+    inboundRules.push({
+      'inbound': [inb['core_tag']],
+      'outbound': selectorTag
+    })
+
+    var selector = NewSelector(enabledOutTagList)
+    selector['tag'] = selectorTag
+    selector['default'] = out
+    res['outbounds'].push(selector)
+
+    // DNS 也要跟着这个出口走，否则解析会从全局代理组出去
+    var dnsTag = 'DNS::' + selectorTag
+    if (out == 'proxy') {
+      dnsTag = DNS_PROXY
+    } else if (out == 'freedom') {
+      dnsTag = DNS_LOCAL
+    } else {
+      dnsServers.push({
+        'tag': dnsTag,
+        'address': remote,
+        'detour': selectorTag
+      })
+    }
+    dnsRules.push({
+      'server': dnsTag,
+      'inbound': [inb['core_tag']]
+    })
+  }
+
+  for (var s in dnsServers) {
+    res['dns']['servers'].push(dnsServers[s])
+  }
+  if (inboundRules.length > 0) {
+    InsertArray(res['route']['rules'], 7, inboundRules)
+  }
+  if (dnsRules.length > 0) {
+    InsertArray(res['dns']['rules'], 0, dnsRules)
+  }
+  return inboundRules
+}
+
 export function NewDefaultRuleset(code, isIP) {
   code = ToLowerCaseIfNot(code)
   var t = `uif_geosite_${code}`
@@ -837,6 +926,7 @@ export function BuildCoreConfig(uifConfig, boundConfig, useHttpApi, isShare) {
   SetProxyStyle(coreConfig, uifConfig)
   SetGeo(coreConfig, uifConfig.geoIPAddress, uifConfig.geoSiteAddress)
   AddRouteList(coreConfig, uifConfig, boundConfig.routes, isShare)
+  AddInboundOutboundRules(coreConfig, boundConfig.inbounds, uifConfig, isShare)
   SetDNS(coreConfig, uifConfig, isShare)
 
   if (useHttpApi) {

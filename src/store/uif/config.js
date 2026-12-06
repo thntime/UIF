@@ -119,6 +119,8 @@ export function newDefaultHttpIn() {
   res.transport.port = 9110;
   res.id = uuidv4();
   res.setting.set_system_proxy = true;
+  // 这个入口绑定的出口 id，空串表示跟随全局代理组
+  res.outbound_id = "";
   return res;
 }
 
