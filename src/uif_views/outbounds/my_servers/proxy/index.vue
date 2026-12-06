@@ -36,6 +36,16 @@
     <el-row :gutter="5">
       <el-divider></el-divider>
     </el-row>
+
+    <!-- 只有入站才有「出口」绑定：让这个入口的流量固定从某个出口出去 -->
+    <el-row :gutter="5" v-if="!uif.pannel.isClient && outbound_obj.protocol != 'tun'">
+      <el-col :xs="24" :sm="12" :md="8" :lg="8" :xl="8">
+        <el-form-item :label="$translator({ cn: '出口', en: 'Outbound' })">
+          <outbound_binding :outbound_obj="outbound_obj" />
+        </el-form-item>
+      </el-col>
+    </el-row>
+
     <vmess
       v-if="outbound_obj.protocol == 'vmess'"
       :outbound_obj="outbound_obj"
@@ -110,6 +120,7 @@ import Wireguard from "./wireguard.vue";
 import http from "./http.vue";
 import mixed from "./mixed.vue";
 import tuic from "./tuic.vue";
+import outbound_binding from "./outbound_binding.vue";
 
 export default {
   name: "basic",
@@ -128,6 +139,7 @@ export default {
     tun,
     tuic,
     Wireguard,
+    outbound_binding,
   },
   data() {
     return {};
