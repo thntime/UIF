@@ -1,0 +1,124 @@
+name: Build and Push UIF Image
+
+# 说明：
+# - 在 GitHub 的 runner 上构建前端 + 组装镜像，推到 Docker Hub
+# - 内核用官方发布包里的那个（发布包里的 cores/1.12.13/sing-box 才是能在 31.32 上跑的版本，
+#   基础镜像 ui4freedom/uif:latest 自带的那个在 i5-5200U 上会 SIGSEGV）
+# - 需要仓库 secret：DOCKERHUB_USERNAME、DOCKERHUB_TOKEN
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_suffix:
+        description: "稳定 tag 的后缀，默认 perin（会额外打 <version>-<suffix>）"
+        required: false
+        default: "perin"
+  push:
+    branches: ["**"]
+    paths:
+      - "src/**"
+      - "uifd/**"
+      - "package.json"
+      - ".github/workflows/docker-publish.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        env:
+          CYPRESS_INSTALL_BINARY: "0"
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build web
+        env:
+          NODE_OPTIONS: "--openssl-legacy-provider"
+        run: npm run build:stage
+
+      - name: Read versions
+        id: ver
+        run: |
+          V=$(cat uifd/version/uif.txt)
+          C=$(cat uifd/version/core.txt)
+          S=$(git rev-parse --short=8 HEAD)
+          SUFFIX="${{ github.event.inputs.tag_suffix }}"
+          if [ -z "$SUFFIX" ]; then SUFFIX="perin"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "core=$C" >> "$GITHUB_OUTPUT"
+          echo "sha=$S" >> "$GITHUB_OUTPUT"
+          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+          echo "UIF $V / core $C / sha $S / suffix $SUFFIX"
+
+      - name: Download official release
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          URL="https://github.com/UIforFreedom/UIF/releases/download/v${V}/uif-linux-amd64.tar.gz"
+          echo "downloading $URL"
+          curl -fsSL -o /tmp/uif-release.tar.gz "$URL"
+          mkdir -p /tmp/uifrel
+          tar -xzf /tmp/uif-release.tar.gz -C /tmp/uifrel
+          ls -l /tmp/uifrel/uif-linux-amd64
+
+      - name: Assemble build context
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          C="${{ steps.ver.outputs.core }}"
+          R=/tmp/uifrel/uif-linux-amd64
+          rm -rf build-context
+          mkdir -p build-context
+          cp -r dist build-context/dist
+          cp "$R/uif" build-context/uif
+          cp "$R/version/uif.txt" build-context/uif.txt
+          cp -r "$R/uifd" build-context/uifd
+          cp "$R/cores/${C}/sing-box" build-context/core
+          cp uifd/Dockerfile.local build-context/Dockerfile
+          chmod 755 build-context/uif build-context/core
+          echo "--- 内核指纹（应为 adae3ce1…）---"
+          sha256sum build-context/core
+          du -sh build-context
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: build-context
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.suffix }}
+
+      - name: Smoke test image
+        run: |
+          IMG="${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.sha }}"
+          echo "--- 版本文件 ---"
+          docker run --rm --entrypoint cat "$IMG" /usr/bin/uif/version/uif.txt
+          echo "--- 内核能跑吗 ---"
+          docker run --rm --entrypoint /usr/bin/uif/cores/${{ steps.ver.outputs.core }}/sing-box "$IMG" version | head -2
+          echo "--- 前端里有没有认证提示 ---"
+          docker run --rm --entrypoint sh "$IMG" -c "grep -c '用户名和密码都填才生效' /usr/bin/uif/webs/${{ steps.ver.outputs.version }}/static/js/*.js | head -1"
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image
+        run: |
+          IMG="${{ secrets.DOCKERHUB_USERNAME }}/uif"
+          V="${{ steps.ver.outputs.version }}"
+          docker push "$IMG:${V}-${{ steps.ver.outputs.sha }}"
+          docker push "$IMG:${V}-${{ steps.ver.outputs.suffix }}"
+          echo "pushed $IMG:${V}-${{ steps.ver.outputs.sha }} 和 ${V}-${{ steps.ver.outputs.suffix }}"
+          docker images --digests | grep "$IMG" || true
