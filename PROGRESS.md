@@ -30,3 +30,14 @@
 ## 收尾
 - 全量 test:unit：21 套件（9 败 12 过）／62 用例（3 败 59 过）——失败数与基线一致，通过 +5。
 - 无受阻项。
+
+## 修复：出口选择看不见（2026-12-07 晚）
+- 现象：入站编辑页「代理设置」里，分割线之后直接是「设置系统代理」，看不到「出口」下拉。
+- 根因：出口那一行是裸 <el-row>，el-form-item 不在 el-form 里；Element UI 的 form-item 有 inject: ['elForm']（form-item.vue:60），缺了它 labelStyle 读 elForm.autoLabelWidth 抛错，Vue 把整个 form-item 渲染成注释节点 → 界面上一行空白。
+- 修法：把这一行包进自己的 <el-form label-width="150px">（与相邻表单一致）。
+- 验证：新产物 pp.fd1ce73c.js 里该行已被 el-form 包裹；临时容器（19527）与现网（9527）打开入站配置都能看到「出口 = 跟随全局（默认）」，下拉里有 跟随全局（默认）/直连/代理（自动组）。
+
+## CI 出镜像 + 部署 CI 镜像（2026-12-07 晚）
+- 新增 .github/workflows/docker-publish.yml：runner 上装依赖 → build:stage → 下载官方 26.03.11 发布包（里面的内核 sha256 adae3ce1… 才跑得起来）→ 组装上下文 → docker build → 冒烟（版本文件、内核能跑、前端有认证提示）→ 推 Docker Hub 的 <version>-<sha> 与 <version>-perin。
+- 首次运行 run 47851823593 成功，产物 digest sha256:25f929c600b6ee1d5431a5adaf5c8d14b0ccdad5b3d9d8f7cabe4676fedf5c8d。
+- 部署：crane 拉 tar → scp 到 31.32 → docker load → 备份配置 → 换容器 → 回填 → 重启 → 验收：9527=200、9413=200、内核进程 1、7897 在听、get_uif_config 75745 字节与备份一致、前端含认证提示 → DEPLOY OK；复核走 7897 打 github 得 200。
