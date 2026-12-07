@@ -72,6 +72,25 @@ export function Inbound(uifConfig) {
   if ('tls' in singConfig && 'reality' in singConfig['tls']) {
     DeleteKeyFromDict('public_key', singConfig['tls']['reality'])
   }
+  // http/socks/mixed 入站的账号密码：用户名和密码都填了才启用；
+  // 只填一半或者都空着就整块不写，否则内核会把这个入口锁成需要认证。
+  if (['http', 'socks', 'mixed'].includes(uifConfig['protocol'])) {
+    var users = singConfig['users']
+    var user = null
+    if (users instanceof Array && users.length > 0) {
+      user = users[0]
+    }
+    if (user != null &&
+      user['username'] != undefined && user['username'] != '' &&
+      user['password'] != undefined && user['password'] != '') {
+      singConfig['users'] = [{
+        'username': user['username'],
+        'password': user['password']
+      }]
+    } else {
+      DeleteKeyFromDict('users', singConfig)
+    }
+  }
   return singConfig
 }
 
