@@ -37,14 +37,20 @@
       <el-divider></el-divider>
     </el-row>
 
-    <!-- 只有入站才有「出口」绑定：让这个入口的流量固定从某个出口出去 -->
-    <el-row :gutter="5" v-if="!uif.pannel.isClient && outbound_obj.protocol != 'tun'">
-      <el-col :xs="24" :sm="12" :md="8" :lg="8" :xl="8">
-        <el-form-item :label="$translator({ cn: '出口', en: 'Outbound' })">
-          <outbound_binding :outbound_obj="outbound_obj" />
-        </el-form-item>
-      </el-col>
-    </el-row>
+    <!-- 只有入站才有「出口」绑定：让这个入口的流量固定从某个出口出去。
+         el-form-item 依赖 el-form 的 inject，必须包在自己的 el-form 里，否则渲染会整块崩掉 -->
+    <el-form
+      label-width="150px"
+      v-if="!uif.pannel.isClient && outbound_obj.protocol != 'tun'"
+    >
+      <el-row :gutter="5">
+        <el-col :xs="24" :sm="12" :md="8" :lg="8" :xl="8">
+          <el-form-item :label="$translator({ cn: '出口', en: 'Outbound' })">
+            <outbound_binding :outbound_obj="outbound_obj" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+    </el-form>
 
     <vmess
       v-if="outbound_obj.protocol == 'vmess'"
