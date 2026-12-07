@@ -89,6 +89,14 @@
           ></el-input>
         </el-form-item>
       </el-col>
+
+      <el-col :span="24" v-if="!uif.pannel.isClient">
+        <el-form-item label=" ">
+          <span style="color: #909399; font-size: 12px">
+            用户名和密码都填才生效，都空着表示这个入口不需要认证
+          </span>
+        </el-form-item>
+      </el-col>
     </el-row>
   </el-form>
 </template>
