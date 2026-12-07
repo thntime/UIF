@@ -45,6 +45,11 @@ $remote = $BuildHost + ":/tmp/uifimg"
 & scp -r (Join-Path $stage "*") $remote | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "scp 失败" }
 
+Write-Host "== 2.5/3 从现网容器取能跑的内核 =="
+# 基础镜像自带的 cores/1.12.13/sing-box 在构建机上会 SIGSEGV，必须用现网容器里那个
+& ssh $BuildHost "docker cp uif:/usr/bin/uif/cores/1.12.13/sing-box /tmp/uifimg/core && chmod 755 /tmp/uifimg/core && ls -l /tmp/uifimg/core"
+if ($LASTEXITCODE -ne 0) { Fail "从现网容器取内核失败" }
+
 Write-Host "== 3/3 docker build =="
 & ssh $BuildHost ("cd /tmp/uifimg && docker build --network=none -t " + $Tag + " .")
 if ($LASTEXITCODE -ne 0) { Fail "docker build 失败" }
