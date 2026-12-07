@@ -1,40 +1,32 @@
 # 进度记录
 
-## 任务 0 开工回执（2026-12-06）
-- 理解的目标：UIF 入站页给每个监听端口选出口（空＝跟随全局），生成对应路由与 DNS 规则；入站绑定优先于域名分流；最后打镜像推 Docker Hub。
-- 顺序：任务 1 数据与生成 → 任务 2 界面 → 任务 3 端到端 → 任务 4 镜像。
-- 最大风险：docker 构建机无外网且 9527/9413 被现有容器占用，镜像验证要挂载改端口；宿主机已有 uif 容器，绝不能再动。
-- 基线实测：test:unit 17 套件（9 败 8 过）、51 用例（3 败 48 过），与任务书一致；构建与装依赖命令均可用。
-- 未改任何判卷文件（jest.config.js / package.json scripts / .github）。
+## 任务 0 开工回执（2026-12-07）
+- 理解的目标：给 http／mixed／socks 入站加「用户名+密码」认证，两个都填才写进内核配置（空则整块不写，顺手修 socks 空 users 锁端口）；出一次镜像覆盖 thntime/uif:26.03.11-perin，并把 31.32 上跑 9527 的容器换成它。
+- 顺序：任务 1 生成逻辑 → 任务 2 界面 → 任务 3 认证端到端 → 任务 4 镜像+推送+换容器。
+- 最大风险：镜像里的内核必须换成现网容器那个（基础镜像那个在这台机上必崩），否则换完容器代理就死；换容器前必须先备份现网配置（配置在容器可写层）。
+- 基线实测：test:unit 19 套件（9 败 10 过）／57 用例（3 败 54 过），与任务书一致。
+- 分支 feat/inbound-auth 已从 feat/per-inbound-outbound 的 HEAD 拉出；未改判卷文件。
 
-## 任务 1 数据与生成（完成）
-- `src/store/uif/config.js`：`newDefaultHttpIn()` 增加 `outbound_id = ""`。
-- `src/uif/template/tun_fakeip.js`：新增导出函数 `AddInboundOutboundRules(res, inboundList, uifConfig, isShare)`，在 `BuildCoreConfig` 里 `AddRouteList` 之后调用。
-  - 只处理 enabled、非 tun、有 core_tag 的入站；`outbound_id` 为空直接跳过。
-  - 生成 selector `Inbounds::<core_tag>` 与路由规则 `{inbound:[core_tag], outbound:selector}`，用 `InsertArray(route.rules, 7, ...)` 插到自定义分流规则之前。
-  - 同步一条 DNS 规则（`{server, inbound}`，插在 dns.rules 第 0 位），节点/直连/代理分别用各自的 DNS 服务与 detour，避免解析从全局组出去。
-  - 绑定的节点不存在或未启用 → 回退 `proxy`；`block` 生成 reject 规则。
-- 单测 `tests/unit/template/inbound_outbound.spec.js`：5 个用例（绑定生效、顺序在自定义规则前、回退代理、直连用本地 DNS、老配置无字段不生成），全绿。
+## 任务 1 生成逻辑（完成）
+- `src/store/uif/parser/uif2singbox.js` 的 `Inbound()`：对 http／socks／mixed 三种入站，`users[0]` 的 username 和 password 都非空才保留一条 users，否则删掉整个 users 键。
+- `http.vue`、`mixed.vue` 入站默认 setting 加 `users:[{username:"",password:""}]`（socks.vue 本来就有）。
+- 单测 `tests/unit/template/inbound_auth.spec.js` 四条断言全绿；反向验证：把「空则删」那行注释掉后，②③两条转红（2 failed / 2 passed），恢复后转绿。
 
 ## 任务 2 界面（完成）
-- 新增 `src/uif_views/outbounds/my_servers/proxy/outbound_binding.vue`：el-select + el-option-group，选项为「跟随全局／直连／代理（自动组）／自添加／各订阅节点」，只列 enabled。
-- `proxy/index.vue` 在「代理设置」顶部展示该下拉，仅 `!uif.pannel.isClient` 且协议非 tun 时出现；出站编辑页看不到；保存沿用 SaveUIFConfig + ApplyCoreConfig。
+- http.vue、mixed.vue 的入站分支各加「用户名」「用户密码」两个输入框，下面一行提示「用户名和密码都填才生效，都空着表示这个入口不需要认证」；socks.vue 补了同一句提示。
+- 出站编辑页的客户端认证字段没动；`npm run build:stage` 退出 0。
 
-## 任务 3 端到端（完成）
-- `scripts/per_inbound_e2e/`：假上游（GET 与 CONNECT 都回标记）、配置生成 spec（bound / nobind 两份）、离线降级脚本、`run_e2e.ps1` 一键跑。
-- 正常模式：17898 => MARKER_B（绑定 nodeB），17897 => MARKER_A（跟随自动组）。
-- 反向验证（-Reverse，去掉绑定）：17898 => MARKER_A，证明固定出口确实来自绑定。
+## 任务 3 认证端到端（完成）
+- `scripts/per_inbound_e2e/run_auth_e2e.ps1` + `tests/unit/template/per_inbound_auth_e2e.spec.js`。
+- 正常模式：17990 无凭据 407、-U u1:p1 得 MARKER_A、-U u1:bad 407；对照组 17991 无凭据直接 MARKER_A。
+- 反向验证（-Reverse，空凭据配置）：17990 无凭据拿到 MARKER_A（code 200），不再 407。
 
-## 任务 4 镜像（完成）
-- `uifd/Dockerfile.local` + `scripts/per_inbound_e2e/build_image.ps1`：以 `ui4freedom/uif:latest` 作底，换官方 26.03.11 的 `uif`/`uifd`，把 dist 放进 `webs/26.03.11/`，补可执行位。
-- 构建机 192.168.31.32 离线 `docker build` 成功；容器起来后 `http://127.0.0.1:19527/` 返回 200，`version/uif.txt = 26.03.11`，镜像内 `app.1afd3f27.js` 的 sha256 与本地 dist 完全一致。
-- 已推 Docker Hub：`thntime/uif:26.03.11-perin`，digest `sha256:979250b2ae6cdfcd0da3c504b46d1f3d7ebfff523ac723e3042bf1e03439f988`，匿名可拉。
-- 构建机上既有 `uif` 容器与 `ui4freedom/uif:latest` 未动，临时容器与临时文件已清理。
+## 任务 4 镜像、推送、换掉 9527（完成）
+- `uifd/Dockerfile.local` 增加 `COPY core`，`build_image.ps1` 在构建机上 `docker cp uif:/usr/bin/uif/cores/1.12.13/sing-box` 取现网内核再 build。
+- 镜像自检：镜像内 `sing-box version` 能打印 1.12.13（不再 SIGSEGV），内核 sha256 = adae3ce1…（与现网一致），备用端口起容器页面 200、提示文案命中 3 次。
+- 推送：覆盖 `thntime/uif:26.03.11-perin`，digest `sha256:8fed1c8c1394ca38009daab461b942b2fdefa3fd39a76db53f167326862cc33b`。
+- 部署：备份到 /data/uif/backup-20261207/（uif.json 75745 字节）→ 换新容器 → 回填配置 → 重启 → 验收：9527=200、9413=200、内核进程 1 个、7897 在听、get_uif_config 75745 字节与备份一致、走 7897 打 github 得 200。
 
 ## 收尾
-- 全量 `npm run test:unit`：19 套件（9 败 10 过）、57 用例（3 败 54 过）——失败数与基线一致，通过 +6。
-- `npm run build:stage` 退出 0。
+- 全量 test:unit：21 套件（9 败 12 过）／62 用例（3 败 59 过）——失败数与基线一致，通过 +5。
 - 无受阻项。
-
-## 观察（不影响验收）
-- 镜像自带的内核（来自基础镜像的 cores/1.12.13/sing-box，sha256 440d774e…）在这台构建机上冷启动会 SIGSEGV（quic-go qpack 初始化时），基础镜像自身同样如此，与本次改动无关；现有那个跑了 7 周的 uif 容器不受影响，也没去动它。因此容器内的二次路由验证没做，路由验证改用本机同版本内核完成（任务 3）。
