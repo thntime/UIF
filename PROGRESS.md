@@ -41,3 +41,10 @@
 - 新增 .github/workflows/docker-publish.yml：runner 上装依赖 → build:stage → 下载官方 26.03.11 发布包（里面的内核 sha256 adae3ce1… 才跑得起来）→ 组装上下文 → docker build → 冒烟（版本文件、内核能跑、前端有认证提示）→ 推 Docker Hub 的 <version>-<sha> 与 <version>-perin。
 - 首次运行 run 47851823593 成功，产物 digest sha256:25f929c600b6ee1d5431a5adaf5c8d14b0ccdad5b3d9d8f7cabe4676fedf5c8d。
 - 部署：crane 拉 tar → scp 到 31.32 → docker load → 备份配置 → 换容器 → 回填 → 重启 → 验收：9527=200、9413=200、内核进程 1、7897 在听、get_uif_config 75745 字节与备份一致、前端含认证提示 → DEPLOY OK；复核走 7897 打 github 得 200。
+
+## 2026-12-08 上午：按反馈收尾
+- 去掉入站页「用户名和密码都填才生效，都空着表示这个入口不需要认证」这句提示（http/mixed/socks 三个组件），只留输入框。
+- 修「Web 版本不一致」：面板首页拿 API 的 version 与前端常量 web_version 比对，源码里 web_version 还停在 26.01.03，改成 26.03.11；CI 里再从 uifd/version/uif.txt 同步一次，以后升级不会再漂。
+- 镜像 tag 改成三个：latest、26.03.11、26.03.11-<短 sha>；删掉之前手推的 26.03.11-perin 与 26.03.11-c1976dfb。
+- CI run 47966965222 成功，latest 与 26.03.11 同一 digest sha256:9248a3c5e8e26fa24b459e4280ada7a6e3c0bf41762e42fb37b86093182fda26。
+- 部署到 9527：9527=200 9413=200 内核进程数=1 7897监听=1 get_uif_config 75745 字节与备份一致 web_version=26.03.11 命中、旧提示残留 0 → DEPLOY OK；首页版本角标已是 26.03.11，入站页「出口」在、「用户名/用户密码」在、提示已无。
