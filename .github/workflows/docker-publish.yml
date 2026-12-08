@@ -1,18 +1,15 @@
 name: Build and Push UIF Image
 
 # 说明：
-# - 在 GitHub 的 runner 上构建前端 + 组装镜像，推到 Docker Hub
-# - 内核用官方发布包里的那个（发布包里的 cores/1.12.13/sing-box 才是能在 31.32 上跑的版本，
-#   基础镜像 ui4freedom/uif:latest 自带的那个在 i5-5200U 上会 SIGSEGV）
+# - 在 GitHub 的 runner 上构建前端 + 组装镜像，推到 Docker Hub（thntime/uif）
+# - 内核用官方发布包里的那个：发布包里的 cores/<ver>/sing-box 才是能在 31.32 上跑的版本，
+#   基础镜像 ui4freedom/uif:latest 自带的那个在 i5-5200U 上会 SIGSEGV
+# - 每次构建推三个 tag：latest、<version>、<version>-<短 sha>
+# - 前端里的 web_version 由 uifd/version/uif.txt 同步，避免面板出现「Web 版本不一致」
 # - 需要仓库 secret：DOCKERHUB_USERNAME、DOCKERHUB_TOKEN
 
 on:
   workflow_dispatch:
-    inputs:
-      tag_suffix:
-        description: "稳定 tag 的后缀，默认 perin（会额外打 <version>-<suffix>）"
-        required: false
-        default: "perin"
   push:
     branches: ["**"]
     paths:
@@ -39,24 +36,27 @@ jobs:
           CYPRESS_INSTALL_BINARY: "0"
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
-      - name: Build web
-        env:
-          NODE_OPTIONS: "--openssl-legacy-provider"
-        run: npm run build:stage
-
       - name: Read versions
         id: ver
         run: |
           V=$(cat uifd/version/uif.txt)
           C=$(cat uifd/version/core.txt)
           S=$(git rev-parse --short=8 HEAD)
-          SUFFIX="${{ github.event.inputs.tag_suffix }}"
-          if [ -z "$SUFFIX" ]; then SUFFIX="perin"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "core=$C" >> "$GITHUB_OUTPUT"
           echo "sha=$S" >> "$GITHUB_OUTPUT"
-          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
-          echo "UIF $V / core $C / sha $S / suffix $SUFFIX"
+          echo "UIF $V / core $C / sha $S"
+
+      - name: Sync web version
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          sed -i -E "s/web_version: \"[0-9.]+\"/web_version: \"$V\"/" src/store/uif/uif.js
+          grep -n 'web_version' src/store/uif/uif.js
+
+      - name: Build web
+        env:
+          NODE_OPTIONS: "--openssl-legacy-provider"
+        run: npm run build:stage
 
       - name: Download official release
         run: |
@@ -70,7 +70,6 @@ jobs:
 
       - name: Assemble build context
         run: |
-          V="${{ steps.ver.outputs.version }}"
           C="${{ steps.ver.outputs.core }}"
           R=/tmp/uifrel/uif-linux-amd64
           rm -rf build-context
@@ -96,18 +95,23 @@ jobs:
           load: true
           push: false
           tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/uif:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.sha }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.suffix }}
 
       - name: Smoke test image
         run: |
-          IMG="${{ secrets.DOCKERHUB_USERNAME }}/uif:${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.sha }}"
+          IMG="${{ secrets.DOCKERHUB_USERNAME }}/uif:latest"
+          V="${{ steps.ver.outputs.version }}"
+          C="${{ steps.ver.outputs.core }}"
           echo "--- 版本文件 ---"
           docker run --rm --entrypoint cat "$IMG" /usr/bin/uif/version/uif.txt
           echo "--- 内核能跑吗 ---"
-          docker run --rm --entrypoint /usr/bin/uif/cores/${{ steps.ver.outputs.core }}/sing-box "$IMG" version | head -2
-          echo "--- 前端里有没有认证提示 ---"
-          docker run --rm --entrypoint sh "$IMG" -c "grep -c '用户名和密码都填才生效' /usr/bin/uif/webs/${{ steps.ver.outputs.version }}/static/js/*.js | head -1"
+          docker run --rm --entrypoint /usr/bin/uif/cores/${C}/sing-box "$IMG" version | head -2
+          echo "--- 前端：出口选择在不在 ---"
+          docker run --rm --entrypoint sh "$IMG" -c "grep -c '出口' /usr/bin/uif/webs/${V}/static/js/app.*.js | head -2"
+          echo "--- 前端：web_version 是否与版本号一致 ---"
+          docker run --rm --entrypoint sh "$IMG" -c "grep -o 'web_version:\"[0-9.]*\"' /usr/bin/uif/webs/${V}/static/js/app.*.js | head -2"
 
       - uses: docker/login-action@v3
         with:
@@ -118,7 +122,9 @@ jobs:
         run: |
           IMG="${{ secrets.DOCKERHUB_USERNAME }}/uif"
           V="${{ steps.ver.outputs.version }}"
-          docker push "$IMG:${V}-${{ steps.ver.outputs.sha }}"
-          docker push "$IMG:${V}-${{ steps.ver.outputs.suffix }}"
-          echo "pushed $IMG:${V}-${{ steps.ver.outputs.sha }} 和 ${V}-${{ steps.ver.outputs.suffix }}"
+          S="${{ steps.ver.outputs.sha }}"
+          docker push "$IMG:latest"
+          docker push "$IMG:${V}"
+          docker push "$IMG:${V}-${S}"
+          echo "pushed $IMG:latest / $IMG:${V} / $IMG:${V}-${S}"
           docker images --digests | grep "$IMG" || true
