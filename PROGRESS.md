@@ -82,3 +82,38 @@
 - 持久化实测：`docker compose down` + `up -d` 后配置字节数不变、服务正常 → 配置不再在容器可写层。
 - 回滚：`docker rm -f uif && docker start uif-prev`（旧容器配置在它自己的可写层，与迁移前一致）。
 - 升级方式（重要）：`/usr/bin/uif` 被宿主 `data` 遮住，**镜像更新不会自动生效**。升级要拉新镜像后把 `uif`、`uifd/`、`cores/`、`webs/`、`version/` 从新镜像同步进 `/data/uif/data`，再 `docker compose restart`；配置文件不要覆盖。
+
+## Gemini 自动优选：任务 0 开工回执（2026-12-09）
+- 目标：新增独立 Gemini 自动组、入口绑定和入口列表出口映射，不做查询参数认证。
+- 顺序：生成器 → 多自动组与入口界面 → 出口映射 → 真内核优选／故障切换 → 全量回归。
+- 最大风险：sing-box 按节点 tag 共享测速 history，Gemini 组必须用独立内部 tag，避免与通用组互相污染。
+- 基线：当前 master@637cd89；21 套件 9 败 12 过、62 用例 3 败 59 过，两个既有 e2e 全绿，内核 1.12.13。
+- 工作区只有既有未跟踪 uifd/_probe/；本任务不提交、不推送、不部署，无受阻项。
+
+### 任务 1：独立 Gemini 自动组（完成）
+- tun_fakeip.js 新增 geminiAutoSelete、Gemini 测速地址和带长度编码的内部克隆 tag；两组 history 不再共享，原 proxy 默认仍为 autoSelete。
+- 入口绑定 Gemini 时 selector 与 DNS 同走该组；不足两个节点时回退 proxy；克隆可防 tag 冲突并还原原名。
+- 新增 gemini_auto_select.spec.js 5 条，先 5 红后 5 绿；连同既有绑定／认证生成器回归共 5 套件 16 用例全绿。
+
+### 任务 2：多自动组与入口选项（完成）
+- store 的 `UpdateClashNode` 改为保留全部 URLTest，跳过 `Gemini::` 内部克隆；`SortClashProxyNode` 只对普通节点排序／过滤，两个自动组固定置顶。
+- 节点卡片 `parseTag` 用 `DisplayOutboundName` 还原真实节点名，Gemini 卡片手动测速走 Gemini 地址。
+- 入口下拉新增「Gemini 自动优选」；另外补了「自动优选」选项并让生成器同样支持绑定 autoSelete —— 原来绑 autoSelete 会静默回退成 proxy，和列表显示不一致。
+- store 2 条、绑定下拉 1 条、卡片 2 条测试；先红后绿。
+
+### 任务 3：入口列表出口映射（完成）
+- `in.vue` 路径列后新增只读「出口」列，映射：跟随全局／直连／代理（当前 X）／自动优选（当前 X）／Gemini 自动优选（当前 X）／固定节点名／代理（绑定失效）／TUN 显示 —。
+- 数据来自现有 `clashProxies`，不新增请求；内部克隆前缀在显示前去掉。
+- 组件测试 2 条（真实 mount）：Gemini 绑定随 now 变化更新文本；固定／失效／TUN／代理／直连互不串行，且列表不含账号密码和 `Gemini::` 内部 tag。
+- 反向验证：临时去掉「（当前：…）」后该测试转红，还原后转绿。
+
+### 任务 4：真内核优选与故障切换（完成）
+- 新增 `fake_delay_proxy.py`（CONNECT 隧道内按路径延迟）、`prepare_gemini_run.js`（先校验真实 Gemini 地址再换探针）、`run_gemini_e2e.ps1`。
+- 结果：跟随全局 18097=MARKER_A；Gemini 18098=MARKER_B；固定 18099=MARKER_B。把 nodeB 在 Gemini 地址上调慢后，内核按 1 分钟复测周期自行切到 MARKER_A，固定入口仍 MARKER_B。
+- 反向验证（-Reverse，把 Gemini 入口接到 proxy）：报「Gemini 入口应得 MARKER_B，实际 [MARKER_A]」退出 1；还原后重跑绿。
+- 踩坑：`/group/{name}/delay` 只回缓存不复测（快照里两组 history 两次完全相同），改走内核自身复测周期；PowerShell 5.1 需要 UTF-8 BOM 才能正确解析中文脚本。
+
+### 收尾回归（2026-12-09）
+- 全量单测：27 套件（9 败 18 过）／75 用例（3 败 72 过），失败数与基线一致、通过 +13、skipped 0。
+- 三个 e2e 全绿；`build:stage` 退出 0 且仍是 4 条既有警告；`git diff --check` 为 0；改动全部落在白名单内。
+- 无受阻项，未建 BLOCKED.md；未提交、未推送、未部署。

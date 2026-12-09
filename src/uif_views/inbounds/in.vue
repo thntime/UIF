@@ -85,6 +85,22 @@
         </el-table-column>
 
         <el-table-column
+          :label="$translator({ cn: '出口', en: 'Outbound' })"
+          min-width="200"
+          align="center"
+        >
+          <template slot-scope="scope">
+            <el-tag
+              effect="plain"
+              class="type_tag"
+              type="info"
+              disable-transitions
+              >{{ DescribeOutbound(scope.row) }}</el-tag
+            >
+          </template>
+        </el-table-column>
+
+        <el-table-column
           prop="transport.tls_type"
           label="TLS"
           min-width="80"
@@ -146,6 +162,10 @@ import { newDefaultHttpOut } from "@/store/uif/config.js";
 import { mapActions, mapState } from "vuex";
 import { In2Out } from "@/store/uif/parser/uif_in_2_out";
 import { DeepCopy } from "@/utils";
+import {
+  AUTO_SELECT_TAGS,
+  DescribeInboundOutbound,
+} from "@/uif/template/tun_fakeip";
 
 export default {
   name: "in",
@@ -163,6 +183,18 @@ export default {
   },
   computed: {
     ...mapState(["config", "uif"]),
+    // 自动组当前选中的节点，随 clashProxies 刷新，不额外发请求
+    groupNow() {
+      var res = {};
+      var proxies = this.uif.clashProxies.all || [];
+      for (var i in proxies) {
+        var item = proxies[i];
+        if (AUTO_SELECT_TAGS.includes(item["name"])) {
+          res[item["name"]] = item["now"] || "";
+        }
+      }
+      return res;
+    },
   },
 
   methods: {
@@ -199,6 +231,35 @@ export default {
         res += ":" + row.transport.setting.service_name;
       }
       return res;
+    },
+    // 入口列表的「出口」列：只读展示，和生成器的回退规则保持一致
+    DescribeOutbound(row) {
+      if (row.protocol == "tun") {
+        return "—";
+      }
+      return DescribeInboundOutbound(row.outbound_id, {
+        proxyNow: this.uif.clashProxies.selecting,
+        groupNow: this.groupNow,
+        findName: this.FindOutboundName,
+      });
+    },
+    FindOutboundName(id) {
+      var list = this.config.config.outbounds || [];
+      for (var i in list) {
+        if (list[i]["id"] == id) {
+          return list[i]["enabled"] ? list[i]["tag"] : "";
+        }
+      }
+      var subs = this.config.config.subscribe || [];
+      for (var j in subs) {
+        var outs = subs[j]["outbounds"] || [];
+        for (var k in outs) {
+          if (outs[k]["id"] == id) {
+            return outs[k]["enabled"] ? outs[k]["tag"] : "";
+          }
+        }
+      }
+      return "";
     },
     HandleDetail(index, row) {
       this.uif.pannel.info = DeepCopy(row);

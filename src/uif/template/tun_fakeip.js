@@ -36,6 +36,58 @@ export var DEFAULT_DNS_REMOTE = "https://8.8.8.8/dns-query"
 export var DEFAULT_LOCAL_IP_DNS = "udp://223.5.5.5"
 export var DEFAULT_REMOTE_IP_DNS = "udp://8.8.8.8"
 
+// Gemini 组使用独立的内部出站 tag，避免 sing-box 按节点 tag 共享两组测速历史。
+export var AUTO_SELECT_TAG = "autoSelete"
+export var GEMINI_AUTO_SELECT_TAG = "geminiAutoSelete"
+export var AUTO_SELECT_TAGS = [AUTO_SELECT_TAG, GEMINI_AUTO_SELECT_TAG]
+export var GEMINI_CLONE_PREFIX = "Gemini::"
+export var GEMINI_TEST_URL = "https://gemini.google.com"
+
+export function BuildGeminiCloneTag(tag) {
+  tag = String(tag)
+  // 带上原名长度；即使为避免冲突追加后缀，界面也能准确还原完整原名。
+  return GEMINI_CLONE_PREFIX + tag.length + ":" + tag
+}
+
+export function DisplayOutboundName(tag) {
+  if (typeof tag != "string" || !tag.startsWith(GEMINI_CLONE_PREFIX)) {
+    return tag
+  }
+  var body = tag.substring(GEMINI_CLONE_PREFIX.length)
+  var separator = body.indexOf(":")
+  var nameLength = parseInt(body.substring(0, separator))
+  if (separator < 1 || isNaN(nameLength)) {
+    return tag
+  }
+  return body.substr(separator + 1, nameLength)
+}
+
+// 入口列表里显示「这个端口从哪个出口出去」，只做展示，不改配置、不额外请求。
+// context: proxyNow（全局代理组当前节点）、groupNow（{自动组 tag: 当前节点}）、findName（按出口 id 找节点名）
+export function DescribeInboundOutbound(bindID, context) {
+  context = context || {}
+  var tag = bindID
+  if (tag == undefined || tag == '') {
+    return '跟随全局'
+  }
+  if (tag == 'freedom') {
+    return '直连'
+  }
+  if (tag == 'block') {
+    return '拒绝'
+  }
+  if (tag == 'proxy') {
+    return context.proxyNow ? '代理（当前：' + context.proxyNow + '）' : '代理'
+  }
+  if (AUTO_SELECT_TAGS.includes(tag)) {
+    var groupName = tag == AUTO_SELECT_TAG ? '自动优选' : 'Gemini 自动优选'
+    var now = context.groupNow ? context.groupNow[tag] : ''
+    return now ? groupName + '（当前：' + DisplayOutboundName(now) + '）' : groupName
+  }
+  var name = context.findName ? context.findName(tag) : ''
+  return name ? name : '代理（绑定失效）'
+}
+
 var template = {
   "log": {
     // "level": "debug",
@@ -316,7 +368,7 @@ import {
 } from '@/store/uif/parser/uif_in_2_out';
 
 export function BuildEnableOutList(res, outbounds) {
-  var urlTestTag = "autoSelete"
+  var urlTestTag = AUTO_SELECT_TAG
   var i = uif.state.config.urlTest.interval + "m"
   var urltest = {
     "type": "urltest",
@@ -326,32 +378,71 @@ export function BuildEnableOutList(res, outbounds) {
     "interval": i,
     "idle_timeout": i,
     "tolerance": parseInt(uif.state.config.urlTest.tolerance)
-
+  }
+  var geminiUrltest = {
+    "type": "urltest",
+    "tag": GEMINI_AUTO_SELECT_TAG,
+    "outbounds": [],
+    "url": GEMINI_TEST_URL,
+    "interval": i,
+    "idle_timeout": i,
+    "tolerance": parseInt(uif.state.config.urlTest.tolerance)
   }
   var proxy = res['outbounds'][0]
   var enabledOutTag = []
+  var enabledOutList = []
+  var geminiOutList = []
+  var usedTags = {}
   res['endpoints'] = []
+
   for (var item in outbounds) {
     item = outbounds[item]
     if (!item['enabled']) {
       continue
     }
-    var out = Outbound(item) // parse uif style to sing-box style.
+    var parsed = Outbound(item) // parse uif style to sing-box style.
+    enabledOutList.push(parsed)
+    usedTags[parsed['tag']] = true
+  }
+
+  for (var index in enabledOutList) {
+    var out = enabledOutList[index]
     var tag = out['tag']
     if (out['type'] == 'wireguard') {
-      res['endpoints'].push(out);
+      res['endpoints'].push(out)
     } else {
-      res['outbounds'].push(out);
+      res['outbounds'].push(out)
     }
     enabledOutTag.push(tag)
+
+    var geminiOut = DeepCopy(out)
+    var baseTag = BuildGeminiCloneTag(tag)
+    var cloneTag = baseTag
+    var suffix = 1
+    while (usedTags[cloneTag]) {
+      cloneTag = baseTag + "::" + suffix
+      suffix += 1
+    }
+    usedTags[cloneTag] = true
+    geminiOut['tag'] = cloneTag
+    geminiOutList.push(geminiOut)
   }
 
   var defaultTag = 'freedom'
   if (enabledOutTag.length > 1) {
-    proxy['outbounds'].push(urlTestTag)
+    proxy['outbounds'].push(urlTestTag, GEMINI_AUTO_SELECT_TAG)
     proxy['outbounds'] = proxy['outbounds'].concat(enabledOutTag)
 
-    res['outbounds'].push(urltest);
+    for (var cloneIndex in geminiOutList) {
+      var clone = geminiOutList[cloneIndex]
+      if (clone['type'] == 'wireguard') {
+        res['endpoints'].push(clone)
+      } else {
+        res['outbounds'].push(clone)
+      }
+      geminiUrltest['outbounds'].push(clone['tag'])
+    }
+    res['outbounds'].push(urltest, geminiUrltest)
     urltest['outbounds'] = enabledOutTag
 
     defaultTag = urlTestTag
@@ -748,7 +839,13 @@ export function AddInboundOutboundRules(res, inboundList, uifConfig, isShare) {
     }
 
     var out = bindID
-    if (!['freedom', 'proxy', 'block'].includes(bindID)) {
+    if (AUTO_SELECT_TAGS.includes(bindID)) {
+      // 绑定的是自动优选组：组存在就直接用，只有 1 个节点时组不生成，回退到 proxy
+      var hasGroup = res['outbounds'].some(function (item) {
+        return item['type'] == 'urltest' && item['tag'] == bindID
+      })
+      out = hasGroup ? bindID : 'proxy'
+    } else if (!['freedom', 'proxy', 'block'].includes(bindID)) {
       var found = FindOutByID(bindID)
       out = (found != null && found['enabled']) ? found['core_tag'] : 'proxy'
     }

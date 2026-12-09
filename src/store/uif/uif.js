@@ -28,6 +28,7 @@ import {
   BuildShareCoreConfig,
   DEFAULT_DNS_LOCAL,
   DEFAULT_DNS_REMOTE,
+  GEMINI_CLONE_PREFIX,
 } from "@/uif/template/tun_fakeip";
 
 import {
@@ -431,10 +432,10 @@ function UpdateClashNode() {
       if (state.clashProxies.isUpdatingDelay) {
         return;
       }
-      var urlTest = null;
+      var urlTestList = [];
       state.clashProxies.all = [];
       for (var item in r.data["proxies"]) {
-        if (item == "GLOBAL") {
+        if (item == "GLOBAL" || item.startsWith(GEMINI_CLONE_PREFIX)) {
           continue;
         }
         if (item == "proxy") {
@@ -457,14 +458,12 @@ function UpdateClashNode() {
         }
 
         if (type == "urltest") {
-          urlTest = item;
+          urlTestList.push(item);
         } else {
           state.clashProxies.all.push(item);
         }
       }
-      if (urlTest != null) {
-        state.clashProxies.all = [urlTest].concat(state.clashProxies.all);
-      }
+      state.clashProxies.all = urlTestList.concat(state.clashProxies.all);
       SortClashProxyNode();
     })
     .catch((error) => {});
@@ -631,12 +630,15 @@ function UpdateClashGroupDelay(url) {
 
 function SortClashProxyNode() {
   var sortOpts = state.config.simplified.sortOpts;
-  state.clashProxies.show = DeepCopy(state.clashProxies.all);
-
-  var autoSelete = null;
-  if (state.clashProxies.show.length > 0) {
-    var autoSelete = state.clashProxies.show.shift();
-  }
+  var allNodes = DeepCopy(state.clashProxies.all);
+  var autoSelectGroups = allNodes.filter((item) => {
+    return String(item["type"]).toLowerCase() == "urltest";
+  });
+  state.clashProxies.show = allNodes.filter((item) => {
+    var name = String(item["name"] || "");
+    return String(item["type"]).toLowerCase() != "urltest" &&
+      !name.startsWith(GEMINI_CLONE_PREFIX);
+  });
 
   if (sortOpts.includes("按延迟排序") || sortOpts.includes("Sort By Delay")) {
     state.clashProxies.show = state.clashProxies.show.sort((a, b) => {
@@ -659,9 +661,7 @@ function SortClashProxyNode() {
       return item["delay"] !== -1;
     });
   }
-  if (autoSelete != null) {
-    state.clashProxies.show = [autoSelete].concat(state.clashProxies.show);
-  }
+  state.clashProxies.show = autoSelectGroups.concat(state.clashProxies.show);
 }
 
 function ConnectErrorMsg(msg, duration) {

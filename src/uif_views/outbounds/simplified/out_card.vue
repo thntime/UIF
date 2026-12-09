@@ -93,6 +93,11 @@
 <script>
 import { mapState, mapActions } from "vuex";
 import uif_store from "@/store/uif/uif";
+import {
+  DisplayOutboundName,
+  GEMINI_AUTO_SELECT_TAG,
+  GEMINI_TEST_URL,
+} from "@/uif/template/tun_fakeip";
 
 export default {
   name: "simple_out_card",
@@ -104,6 +109,9 @@ export default {
     },
     isSelecting() {
       return this.node["name"] == this.uif.clashProxies.selecting;
+    },
+    isGeminiGroup() {
+      return this.node["name"] == GEMINI_AUTO_SELECT_TAG;
     },
   },
   data() {
@@ -124,7 +132,8 @@ export default {
     parseTag() {
       var now = this.node["now"];
       if (now != undefined && now != null) {
-        return now;
+        // Gemini 组跑的是内部克隆出站，界面上要显示回原节点名
+        return DisplayOutboundName(now);
       }
       return "";
     },
@@ -135,10 +144,11 @@ export default {
     UpdateDelay(event) {
       event.stopPropagation(); // 阻止事件冒泡
 
-      uif_store.actions.UpdateClashDelay(
-        this.node,
-        this.uif.config.urlTest.testURL,
-      );
+      // Gemini 组按 Gemini 地址测速，通用组仍用全局测试地址
+      var testURL = this.isGeminiGroup
+        ? GEMINI_TEST_URL
+        : this.uif.config.urlTest.testURL;
+      uif_store.actions.UpdateClashDelay(this.node, testURL);
     },
   },
 };

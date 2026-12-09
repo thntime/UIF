@@ -18,6 +18,14 @@
       :label="$translator({ cn: '代理（自动组）', en: 'Proxy (Auto)' })"
       value="proxy"
     ></el-option>
+    <el-option
+      :label="$translator({ cn: '自动优选', en: 'Auto Select' })"
+      value="autoSelete"
+    ></el-option>
+    <el-option
+      :label="$translator({ cn: 'Gemini 自动优选', en: 'Gemini Auto Select' })"
+      value="geminiAutoSelete"
+    ></el-option>
     <el-option-group
       v-for="group in groups"
       :key="group.label"
@@ -85,7 +93,11 @@ export default {
       return;
     }
     var value = this.outbound_obj.outbound_id;
-    if (value == "" || ["freedom", "proxy"].includes(value)) {
+    // 内置选项：跟随全局、直连、代理组、通用自动优选、Gemini 自动优选
+    if (
+      value == "" ||
+      ["freedom", "proxy", "autoSelete", "geminiAutoSelete"].includes(value)
+    ) {
       return;
     }
     var known = false;
