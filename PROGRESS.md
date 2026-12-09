@@ -117,3 +117,11 @@
 - 全量单测：27 套件（9 败 18 过）／75 用例（3 败 72 过），失败数与基线一致、通过 +13、skipped 0。
 - 三个 e2e 全绿；`build:stage` 退出 0 且仍是 4 条既有警告；`git diff --check` 为 0；改动全部落在白名单内。
 - 无受阻项，未建 BLOCKED.md；未提交、未推送、未部署。
+
+## 2026-12-09 提交、出镜像、两台部署（Gemini 自动优选）
+- 提交 `332bd89` 推 origin/master，CI run 48214766699 成功，镜像 digest `sha256:bf41661bfdeff61b91d85eabb145a55b018dbc1df8fe0089c29dfaa94e431e`（tag：latest / 26.03.11 / 26.03.11-<sha>）。
+- 镜像自检：内核 1.12.13 可跑；前端 `app.b9cc4b86.js` 含 `geminiAutoSelete`（3 处）、`Gemini::`、`Gemini Auto Select`。
+- 31.32（单位机，docker run、非 privileged、配置在容器可写层）：备份 `/data/uif/backup-20261209-104722` → rename 旧容器为 `uif-old` → 按原参数起新容器（`--network host --restart unless-stopped`，只挂 uif_key.txt）→ 回填 uif.json/core_config.json/cache.db/地址文件 → 验收 9527=200、9413=200、内核 1 进程、7897 在听、走 7897 github=200 / google=204、配置 75745/40732 字节与备份一致。
+- thntime.fun（家里，compose + `/data/uif/data` 挂载）：备份 `/data/uif/backup-20261209-104945`（含 bin-backup.tgz）→ `compose stop` → 从新镜像 `docker cp` 同步 uif/uifd/cores/webs/version 进 data/（配置文件未动）→ `compose up -d --force-recreate` → 验收同上，配置 117868/97800 字节与备份一致，index.html 引用新 `app.b9cc4b86.js`。
+- 回滚：31.32 `docker rm -f uif && docker rename uif-old uif && docker start uif`；家里 `docker compose down && cp -a <备份>/uif.json data/ && tar xzf <备份>/bin-backup.tgz -C data && docker compose up -d`。
+- 现状与下一步：`core_config.json` 仍是旧的一份（内核里只有 `autoSelete`），Gemini 组要等前端执行一次 Apply 才会生成——入口页编辑要用的入口，把「出口」选成「Gemini 自动优选」后保存（保存即 Save+Apply），内核才会出现 `geminiAutoSelete` 与该入口的绑定规则。
