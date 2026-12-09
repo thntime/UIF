@@ -72,3 +72,13 @@
 - 坑二：「更新订阅」只调 `SaveUIFConfig`（写 uif.json），**不调** `ApplyCoreConfig`；真正推给内核的是 `/run_core`（前端 `BuildCoreConfig` 生成配置后 POST）。所以刷完要么点「全启用」（它同时 Save+Apply），要么做任何会 Apply 的操作，`core_config.json` 才会重写、内核才会重启。
 - 结果：105 节点全量组测速，可用 55~67 个（良心云 32/45、亏本机场 5/15、良心云-LDX 18/45，两轮结果有抖动），其余 38~50 个是机场侧真挂的节点（含亏本机场那两个假节点「剩余流量：1.18 TB」「套餐到期：长期有效」）。
 - 验收：9527=200、内核进程 1、走 7897 打 github 200 / google 204、节点页按延迟排序最前 165ms（日本高速03|BGP|CUCM）、107→106 张卡片里 -1 只剩 49 个且都排在最后。
+
+## 2026-12-09：thntime.fun 的 uif 迁到 compose 管理 + 配置持久化
+- 背景：容器实际跑的是 `thntime/uif:latest`（`9248a3c5…`，12-08 22:44 手工 `docker run` 起的），但 `/data/uif/docker-compose.yml` 还是 9-05 的旧定义（`image: ui4freedom/uif:latest` + 挂载 `./data:/usr/bin/uif`），容器没有 compose 标签、在 `/data/uif` 下 `docker compose ps` 是空表 —— 两套定义打架，看着像「部署的不是 latest」，实际是 compose 文件过期。
+- 启动链路：`docker run --privileged --network host --restart unless-stopped` → CMD `bash docker_run.sh` → `sysctl ip_forward` + `/usr/bin/uif/uif`（UIF 主程序）→ 拉起 `uifd/26.03.11/uif_service`（9527 面板 / 9413 API）与 `cores/1.12.13/sing-box`（7897 http / 9191 socks）。镜像里 `/uif` 只有安装脚本与 `uif-linux-amd64.tar.gz`，运行目录是 `/usr/bin/uif`（原在容器可写层，只有 `uif_key.txt` 是挂载）。
+- 迁移：`mv /data/uif/data → data-bak-20261209-0947`（9 月旧数据）→ `docker stop uif` → `docker cp uif:/usr/bin/uif/. /data/uif/data/`（84M / 356 文件）→ 重写 compose（`thntime/uif:latest` + `./data:/usr/bin/uif`，去掉单独的 uif_key.txt 挂载）→ `docker rename uif uif-prev`（回滚点）→ `docker compose up -d`。
+- 副作用：`compose up` 把遗留的 `uif-old` 容器 Recreate 掉了（它带 9 月那个 compose 项目的标签），现只剩 `uif`（compose 管）与 `uif-prev`（回滚点）。
+- 验收：9527=200、9413=200、内核进程 1、7897/9191 在听、走 7897 打 github 200 / google 204、`uif.json` 117868 / `core_config.json` 97800 / `share.json` 93484 字节与迁移前一致、前端「用户密码 12 / 出口 9 / 用户名 8」仍在、版本 26.03.11。
+- 持久化实测：`docker compose down` + `up -d` 后配置字节数不变、服务正常 → 配置不再在容器可写层。
+- 回滚：`docker rm -f uif && docker start uif-prev`（旧容器配置在它自己的可写层，与迁移前一致）。
+- 升级方式（重要）：`/usr/bin/uif` 被宿主 `data` 遮住，**镜像更新不会自动生效**。升级要拉新镜像后把 `uif`、`uifd/`、`cores/`、`webs/`、`version/` 从新镜像同步进 `/data/uif/data`，再 `docker compose restart`；配置文件不要覆盖。
