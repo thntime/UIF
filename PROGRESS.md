@@ -48,3 +48,27 @@
 - 镜像 tag 改成三个：latest、26.03.11、26.03.11-<短 sha>；删掉之前手推的 26.03.11-perin 与 26.03.11-c1976dfb。
 - CI run 47966965222 成功，latest 与 26.03.11 同一 digest sha256:9248a3c5e8e26fa24b459e4280ada7a6e3c0bf41762e42fb37b86093182fda26。
 - 部署到 9527：9527=200 9413=200 内核进程数=1 7897监听=1 get_uif_config 75745 字节与备份一致 web_version=26.03.11 命中、旧提示残留 0 → DEPLOY OK；首页版本角标已是 26.03.11，入站页「出口」在、「用户名/用户密码」在、提示已无。
+
+## 2026-12-08 晚：家里 thntime.fun:9527 换最新镜像
+- 换前现状：家里这台跑的还是 4 个月前的官方镜像 `ui4freedom/uif:latest`（`a3736267…`，2026-08-12），配置全在容器可写层，只有 `uif_key.txt` 是 bind mount。
+- 换前核对：新镜像 `thntime/uif:latest`（`9248a3c5…`，CI 12-08 构建）内核 sha256 `adae3ce1…` 与现网**完全一致**（sing-box 1.12.13），后端 `uif_service` 是打过补丁的构建（`b1821008…` vs 现网 `0121dfe6…`），启动命令 `bash docker_run.sh`、工作目录 `/uif` 一致，宿主同为 Debian 13。
+- 备份：`/data/uif/backup-20261208-224401/uifdir`（uif.json 113655 字节、core_config.json 91593 字节、share.json、cache.db）。
+- 过程：`docker rename uif uif-old` → stop → `docker run --privileged --network host --restart unless-stopped` 新镜像 → 回填 6 个配置文件 → restart。
+- 验收：9527=200、9413=200、内核进程 1、7897/9191 在听、走 7897 打 github 200 / google 204、uif.json 与 core_config.json 字节数与备份一致、首页角标 26.03.11（不再「Web 版本不一致」）。
+- 坑：浏览器必须强制刷新（Ctrl+Shift+R），否则还跑旧 `app.*.js`，会看到「Web 版本不一致」。
+- 回滚：`docker rm -f uif && docker rename uif-old uif && docker start uif`。
+
+## 2026-12-08 晚：节点选择页大量 -1 的根因
+- 现象：`#/out/select` 107 个节点里绝大多数显示 -1。
+- 实测：直接打 clash api `/proxies/{name}/delay`，106 个可测节点 **36 通 / 70 返 503**；组测速接口 `/group/proxy/delay` 正常返回（说明「测全部延迟」按钮没坏，是节点真的不通）。
+- 根因一（主）：面板里有 **3 个订阅**，其中「良心云」和「良心云-LDX」是同一个机场的两个账号，节点名完全相同；旧「良心云」存的凭据是 11-09 抓的（uuid `4fe53c91…`），而该账号现在的 uuid 已轮换为 `dba46364…`，所以它那 44 个节点全部认证失败 → -1。
+- 根因二：两个订阅同名 → UIF 给后导入的那批追加数字后缀（63~105），结果**名字干净的全是死节点，能用的全带后缀**，看着像坏了。
+- 附带：旧订阅节点凭据过期是必然的——面板只在「更新」时替换 outbounds，`UpdateSubExtraInfo` 每小时只刷流量信息（`isUpdatingExtraData=true` 时提前 return），不会自动刷新节点。
+- 待办（等确认）：删旧「良心云」订阅（留 LDX + 亏本机场，62 节点）或刷新旧订阅（两账号都能用但仍有 43 个重名后缀）；清理前要把 `proxy` 选择器的选中项改回 `autoSelete`，否则节点改名后内核起不来。
+
+## 2026-12-08 晚：三个订阅全部刷新（用户选「两个良心云账号都用」）
+- 刷新结果：良心云 44→45（凭据从 11-09 抓的 `4fe53c91…` 换成当前 `dba46364…`）、亏本机场 19→15、良心云-LDX 43→45，合计 **105** 节点。
+- 坑一（关键）：「更新订阅」在**专业版**下只保存不启用。`UpdateSub2` 把新解析出的每个节点都置 `enabled=false`，而 `item.vue` 的 `Update()` 只有「简化版且订阅 enabled」时才自动 `ChangeAllNodeStatus(true)`，否则只 `SaveUIFConfig()`。所以刷完必须手动点一次「全启用」，否则这些节点根本不进 `core_config.json`（我第一次只对良心云点了全启用，内核里只剩 45 个节点）。
+- 坑二：「更新订阅」只调 `SaveUIFConfig`（写 uif.json），**不调** `ApplyCoreConfig`；真正推给内核的是 `/run_core`（前端 `BuildCoreConfig` 生成配置后 POST）。所以刷完要么点「全启用」（它同时 Save+Apply），要么做任何会 Apply 的操作，`core_config.json` 才会重写、内核才会重启。
+- 结果：105 节点全量组测速，可用 55~67 个（良心云 32/45、亏本机场 5/15、良心云-LDX 18/45，两轮结果有抖动），其余 38~50 个是机场侧真挂的节点（含亏本机场那两个假节点「剩余流量：1.18 TB」「套餐到期：长期有效」）。
+- 验收：9527=200、内核进程 1、走 7897 打 github 200 / google 204、节点页按延迟排序最前 165ms（日本高速03|BGP|CUCM）、107→106 张卡片里 -1 只剩 49 个且都排在最后。
