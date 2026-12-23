@@ -125,3 +125,10 @@
 - thntime.fun（家里，compose + `/data/uif/data` 挂载）：备份 `/data/uif/backup-20261209-104945`（含 bin-backup.tgz）→ `compose stop` → 从新镜像 `docker cp` 同步 uif/uifd/cores/webs/version 进 data/（配置文件未动）→ `compose up -d --force-recreate` → 验收同上，配置 117868/97800 字节与备份一致，index.html 引用新 `app.b9cc4b86.js`。
 - 回滚：31.32 `docker rm -f uif && docker rename uif-old uif && docker start uif`；家里 `docker compose down && cp -a <备份>/uif.json data/ && tar xzf <备份>/bin-backup.tgz -C data && docker compose up -d`。
 - 现状与下一步：`core_config.json` 仍是旧的一份（内核里只有 `autoSelete`），Gemini 组要等前端执行一次 Apply 才会生成——入口页编辑要用的入口，把「出口」选成「Gemini 自动优选」后保存（保存即 Save+Apply），内核才会出现 `geminiAutoSelete` 与该入口的绑定规则。
+
+## 2026-12-23：同步上游快照 v26.03.11（25486e2d）
+- 上游：`25486e2d4c5b01e1395c0bb9bc842ae42d72662c`（提交时间 2026-12-19 17:09:13 UTC；tag `v26.03.11`，Release 发布于 2026-12-19 17:14:45 UTC）。
+- 基线：`LAST=d9d6457f1b7d0ecee19d56f6de171a3702cec4d2`（初始旧快照）→ `NEW=25486e2d4c5b01e1395c0bb9bc842ae42d72662c`；仅 `src/uif_views/user_manager/user_manager.vue` 变化（+51/-27，新增 V2 二维码分享等）。
+- 合并：以 LAST 为父合成上游快照提交 `779a2345a1ae07de4d5ed99cb15e755e135f58f3`，再以 `--no-ff` 合并为 `baeefa763a21005c96ca9466dbe938a4d77cd924`；无冲突，未改 tag 或版本号。
+- 验证：合并前/后 `npm run test:unit` 均为 27 套件 9 败 18 过 / 75 用例 3 败 72 过（skipped 0），失败清单完全一致；`NODE_OPTIONS=--openssl-legacy-provider npm run build:stage` 退出 0（4 条既有 webpack 警告）；`git diff --check` 退出 0，无冲突标记。
+- 附：受影响文件级 eslint 基线/合并后均退出 1（既有 686 errors 不变，warnings 123→127），属既有 lint 债务，非推送门禁。
