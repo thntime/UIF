@@ -372,6 +372,14 @@
 
                 <el-dropdown-item
                   icon="el-icon-picture-outline"
+                  @click.native="ShowShareQRCode(scope.row, 'v2')"
+                  >{{
+                    $translator({ cn: "V2 二维码", en: "Config" })
+                  }}</el-dropdown-item
+                >
+
+                <el-dropdown-item
+                  icon="el-icon-picture-outline"
                   @click.native="ShowShareQRCode(scope.row, 'hy2')"
                   >{{
                     $translator({ cn: "Hy2 二维码", en: "Config" })
@@ -819,6 +827,25 @@ export default {
       shareText = Base64.encode(shareText);
       return `vmess://${shareText}?remarks=${encodeURIComponent(row.name)}&alterId=0`;
     },
+    BuildV2VmessShare(row) {
+      var shareText = {
+        v: "2",
+        ps: row.name,
+        add: row.id + "." + row.domain_id,
+        port: "2443",
+        type: "none",
+        id: row.id,
+        aid: "0",
+        net: "tcp",
+        path: "/",
+        host: "",
+        tls: "",
+        scy: "auto",
+        scv: true,
+      };
+      shareText = Base64.encode(JSON.stringify(shareText));
+      return `vmess://${shareText}`;
+    },
     BuildHy2Share(row) {
       return `hysteria2://${row.id}@${row.id}.${row.domain_id}:1443/?insecure=1#${encodeURIComponent(row.name)}`;
     },
@@ -848,11 +875,13 @@ export default {
       if (shareType === "vmess") {
         text = this.BuildVmessShare(row);
         title = `[${row.name}] - Vmess 二维码`;
-      }else if(shareType == 'hy2') {
+      } else if (shareType == "hy2") {
         text = this.BuildHy2Share(row);
         title = `[${row.name}] - Hy2 二维码`;
-      }
-      else {
+      } else if (shareType == "v2") {
+        text = this.BuildV2VmessShare(row);
+        title = `[${row.name}] - V2 二维码`;
+      } else {
         text = this.BuildSubscriptionShare(row);
         title = `[${row.name}] - 订阅二维码`;
       }
@@ -897,8 +926,7 @@ export default {
       ) {
         this.$message({
           showClose: true,
-          message:
-            "当前环境不支持复制二维码图片，请直接扫码或复制原始链接",
+          message: "当前环境不支持复制二维码图片，请直接扫码或复制原始链接",
           type: "warning",
         });
         return;
@@ -923,8 +951,7 @@ export default {
       } catch (error) {
         this.$message({
           showClose: true,
-          message:
-            "复制二维码图片失败，请直接扫码或复制原始链接",
+          message: "复制二维码图片失败，请直接扫码或复制原始链接",
           type: "warning",
         });
       }
@@ -1295,33 +1322,30 @@ export default {
       const formData = new URLSearchParams();
       formData.append("key", this.uif.user_manager.apiPwd);
       formData.append("method", "getUsersBy");
-        if (this.seaIDKey) {
-          formData.append("id", this.seaIDKey);
-        }
-        if (this.searchNameKey) {
-          formData.append("name", this.searchNameKey);
-        }
+      if (this.seaIDKey) {
+        formData.append("id", this.seaIDKey);
+      }
+      if (this.searchNameKey) {
+        formData.append("name", this.searchNameKey);
+      }
 
-        formData.append("limit", String(this.pageSize));
-        if (this.sortWithValid) {
-          formData.append("valid", "true");
-        }
-        if (this.sortWithTraffic) {
-          formData.append("sort", "traffic");
-        }
-        formData.append(
-          "offset",
-          String((this.currentPage - 1) * this.pageSize),
-        );
+      formData.append("limit", String(this.pageSize));
+      if (this.sortWithValid) {
+        formData.append("valid", "true");
+      }
+      if (this.sortWithTraffic) {
+        formData.append("sort", "traffic");
+      }
+      formData.append("offset", String((this.currentPage - 1) * this.pageSize));
 
       axios
         .post(this.uif.user_manager.apiAddress, formData)
         .then((response) => {
           var data = response["data"];
           if ("status" in data && data["status"] == 0) {
-            var l  = data["res"]
-            console.log(l)
-            t.uif.user_manager.usersList = l['list'];
+            var l = data["res"];
+            console.log(l);
+            t.uif.user_manager.usersList = l["list"];
             t.totalUsersCount = l.total;
           }
         })
